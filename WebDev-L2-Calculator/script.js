@@ -1,263 +1,185 @@
-const display = document.getElementById("display");
+(function () {
+  const expressionEl = document.getElementById('expression');
+  const resultEl = document.getElementById('result');
 
-const numberButtons = document.querySelectorAll(".number");
-const operatorButtons = document.querySelectorAll(".operator");
+  // State
+  let previousValue = null;      // number
+  let currentOperator = null;    // '+', '−', '×', '÷', '%'
+  let currentInput = '0';        // string being typed
+  let justEvaluated = false;     // true right after "="
+  let waitingForOperand = false; // true right after an operator is chosen
+  let expressionHistory = '';    // display of the pending expression
 
-const clearButton = document.getElementById("clear");
-const backspaceButton = document.getElementById("backspace");
-const equalsButton = document.getElementById("equals");
+  const MAX_DIGITS = 15;
 
-let currentNumber = "";
-let previousNumber = "";
-let currentOperator = "";
-let shouldResetDisplay = false;
+  function formatNumber(num) {
+    if (!isFinite(num)) return 'Error';
+    if (Number.isInteger(num)) {
+      const str = num.toString();
+      return str.length > MAX_DIGITS ? num.toExponential(6) : str;
+    }
+    let str = num.toString();
+    if (str.length > MAX_DIGITS) {
+      str = num.toPrecision(10).replace(/\.?0+$/, '');
+      if (str.length > MAX_DIGITS) str = num.toExponential(6);
+    }
+    return str;
+  }
 
+  function render() {
+    expressionEl.textContent = expressionHistory;
+    resultEl.classList.remove('error');
+    resultEl.textContent = currentInput;
+  }
 
-// --------------------
-// Number buttons
-// --------------------
+  function showError(message) {
+    resultEl.classList.add('error');
+    resultEl.textContent = message;
+    expressionEl.textContent = expressionHistory;
+    previousValue = null;
+    currentOperator = null;
+    currentInput = '0';
+    justEvaluated = true;
+  }
 
-numberButtons.forEach(function(button) {
+  function inputNumber(digit) {
+    if (justEvaluated) {
+      currentInput = digit;
+      expressionHistory = '';
+      justEvaluated = false;
+    } else if (waitingForOperand) {
+      currentInput = digit;
+      waitingForOperand = false;
+    } else if (currentInput === '0') {
+      currentInput = digit;
+    } else if (currentInput.replace('-', '').replace('.', '').length < MAX_DIGITS) {
+      currentInput += digit;
+    }
+    render();
+  }
 
-    button.addEventListener("click", function() {
+  function inputDecimal() {
+    if (justEvaluated) {
+      currentInput = '0.';
+      expressionHistory = '';
+      justEvaluated = false;
+    } else if (waitingForOperand) {
+      currentInput = '0.';
+      waitingForOperand = false;
+    } else if (!currentInput.includes('.')) {
+      currentInput += '.';
+    }
+    render();
+  }
 
-        const number = button.textContent;
+  function backspace() {
+    if (justEvaluated || waitingForOperand) return;
+    if (currentInput.length <= 1 || (currentInput.length === 2 && currentInput.startsWith('-'))) {
+      currentInput = '0';
+    } else {
+      currentInput = currentInput.slice(0, -1);
+    }
+    render();
+  }
 
-        if (shouldResetDisplay) {
-            currentNumber = "";
-            shouldResetDisplay = false;
-        }
+  function clearAll() {
+    previousValue = null;
+    currentOperator = null;
+    currentInput = '0';
+    expressionHistory = '';
+    justEvaluated = false;
+    waitingForOperand = false;
+    render();
+  }
 
-        // Prevent multiple decimal points
-        if (number === "." && currentNumber.includes(".")) {
-            return;
-        }
+  function compute(a, op, b) {
+    switch (op) {
+      case '+': return a + b;
+      case '−': return a - b;
+      case '×': return a * b;
+      case '÷':
+        if (b === 0) return null; // signal division by zero
+        return a / b;
+      case '%': return a % b;
+      default: return b;
+    }
+  }
 
-        // Don't allow multiple leading zeros
-        if (currentNumber === "0" && number !== ".") {
-            currentNumber = "";
-        }
+  function chooseOperator(op) {
+    // Operator pressed again before a new number was typed: just swap it,
+    // don't touch previousValue or re-run the calculation.
+    if (currentOperator && waitingForOperand) {
+      currentOperator = op;
+      expressionHistory = `${formatNumber(previousValue)} ${op}`;
+      render();
+      return;
+    }
 
-        currentNumber += number;
+    const inputValue = parseFloat(currentInput);
 
-        display.value = currentNumber;
+    if (currentOperator && !justEvaluated && previousValue !== null) {
+      // Chain: evaluate the pending operation first
+      const outcome = compute(previousValue, currentOperator, inputValue);
+      if (outcome === null) {
+        showError('Cannot divide by 0');
+        return;
+      }
+      previousValue = outcome;
+      currentInput = formatNumber(outcome);
+    } else {
+      previousValue = inputValue;
+    }
+
+    currentOperator = op;
+    justEvaluated = false;
+    waitingForOperand = true;
+    expressionHistory = `${formatNumber(previousValue)} ${op}`;
+    render();
+  }
+
+  function equals() {
+    if (currentOperator === null || previousValue === null) return;
+    const inputValue = parseFloat(currentInput);
+    const outcome = compute(previousValue, currentOperator, inputValue);
+
+    if (outcome === null) {
+      showError('Cannot divide by 0');
+      return;
+    }
+
+    expressionHistory = `${formatNumber(previousValue)} ${currentOperator} ${formatNumber(inputValue)} =`;
+    currentInput = formatNumber(outcome);
+    previousValue = null;
+    currentOperator = null;
+    justEvaluated = true;
+    waitingForOperand = false;
+    render();
+  }
+
+  document.querySelectorAll('button[data-action]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const action = button.dataset.action;
+      if (action === 'number') inputNumber(button.dataset.num);
+      else if (action === 'decimal') inputDecimal();
+      else if (action === 'operator') chooseOperator(button.dataset.op);
+      else if (action === 'equals') equals();
+      else if (action === 'clear') clearAll();
+      else if (action === 'backspace') backspace();
     });
-});
+  });
 
+  window.addEventListener('keydown', (e) => {
+    if (e.key >= '0' && e.key <= '9') inputNumber(e.key);
+    else if (e.key === '.') inputDecimal();
+    else if (e.key === '+') chooseOperator('+');
+    else if (e.key === '-') chooseOperator('−');
+    else if (e.key === '*') chooseOperator('×');
+    else if (e.key === '/') { e.preventDefault(); chooseOperator('÷'); }
+    else if (e.key === '%') chooseOperator('%');
+    else if (e.key === 'Enter' || e.key === '=') { e.preventDefault(); equals(); }
+    else if (e.key === 'Backspace') backspace();
+    else if (e.key === 'Escape') clearAll();
+  });
 
-// --------------------
-// Operator buttons
-// --------------------
-
-operatorButtons.forEach(function(button) {
-
-    button.addEventListener("click", function() {
-
-        const selectedOperator = button.textContent;
-
-        if (currentNumber === "" && previousNumber === "") {
-            return;
-        }
-
-        // If the user presses another operator,
-        // calculate the previous operation first.
-        if (previousNumber !== "" && currentNumber !== "") {
-
-            const result = calculate(
-                parseFloat(previousNumber),
-                parseFloat(currentNumber),
-                currentOperator
-            );
-
-            if (result === "Error") {
-                display.value = "Error";
-                resetCalculator();
-                return;
-            }
-
-            previousNumber = result.toString();
-            display.value = previousNumber;
-            currentNumber = "";
-        }
-
-        else if (currentNumber !== "") {
-            previousNumber = currentNumber;
-            currentNumber = "";
-        }
-
-        currentOperator = selectedOperator;
-        shouldResetDisplay = false;
-    });
-});
-
-
-// --------------------
-// Equals
-// --------------------
-
-equalsButton.addEventListener("click", function() {
-
-    if (
-        previousNumber === "" ||
-        currentNumber === "" ||
-        currentOperator === ""
-    ) {
-        return;
-    }
-
-    const result = calculate(
-        parseFloat(previousNumber),
-        parseFloat(currentNumber),
-        currentOperator
-    );
-
-    if (result === "Error") {
-        display.value = "Cannot divide by zero";
-        resetCalculator();
-        return;
-    }
-
-    display.value = result;
-
-    currentNumber = result.toString();
-    previousNumber = "";
-    currentOperator = "";
-    shouldResetDisplay = true;
-});
-
-
-// --------------------
-// Calculation function
-// --------------------
-
-function calculate(number1, number2, operator) {
-
-    if (operator === "+") {
-        return number1 + number2;
-    }
-
-    if (operator === "-") {
-        return number1 - number2;
-    }
-
-    if (operator === "×") {
-        return number1 * number2;
-    }
-
-    if (operator === "÷") {
-
-        if (number2 === 0) {
-            return "Error";
-        }
-
-        return number1 / number2;
-    }
-
-    return number2;
-}
-
-
-// --------------------
-// Clear
-// --------------------
-
-clearButton.addEventListener("click", function() {
-
-    resetCalculator();
-    display.value = "";
-});
-
-
-// --------------------
-// Backspace
-// --------------------
-
-backspaceButton.addEventListener("click", function() {
-
-    if (shouldResetDisplay) {
-        return;
-    }
-
-    currentNumber = currentNumber.slice(0, -1);
-
-    display.value = currentNumber;
-});
-
-
-// --------------------
-// Reset
-// --------------------
-
-function resetCalculator() {
-
-    currentNumber = "";
-    previousNumber = "";
-    currentOperator = "";
-    shouldResetDisplay = false;
-}
-
-
-// --------------------
-// Keyboard support
-// --------------------
-
-document.addEventListener("keydown", function(event) {
-
-    const key = event.key;
-
-    if (
-        (key >= "0" && key <= "9") ||
-        key === "."
-    ) {
-
-        const button = Array.from(numberButtons).find(
-            function(button) {
-                return button.textContent === key;
-            }
-        );
-
-        if (button) {
-            button.click();
-        }
-    }
-
-    else if (
-        key === "+" ||
-        key === "-" ||
-        key === "*" ||
-        key === "/"
-    ) {
-
-        let operator = key;
-
-        if (key === "*") {
-            operator = "×";
-        }
-
-        if (key === "/") {
-            operator = "÷";
-        }
-
-        const button = Array.from(operatorButtons).find(
-            function(button) {
-                return button.textContent === operator;
-            }
-        );
-
-        if (button) {
-            button.click();
-        }
-    }
-
-    else if (key === "Enter" || key === "=") {
-        equalsButton.click();
-    }
-
-    else if (key === "Backspace") {
-        backspaceButton.click();
-    }
-
-    else if (key === "Escape") {
-        clearButton.click();
-    }
-});
+  render();
+})();
